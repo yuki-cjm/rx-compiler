@@ -50,6 +50,10 @@ void TypeChecker::checkFunctionBody(ast::FunctionItem &function,
                              ? resolver.resolve(*function.returnType, selfType)
                              : Type::makeUnit();
 
+    FunctionSigInfo sigInfo;
+    sigInfo.selfType = selfType;
+    sigInfo.returnType = returnType;
+
     auto savedReturn = currentReturn_;
     auto savedSelf = currentSelf_;
     currentReturn_ = returnType;
@@ -71,11 +75,13 @@ void TypeChecker::checkFunctionBody(ast::FunctionItem &function,
             symbol.type = Type::makeReference(selfType, mutability);
             symbol.isMutable = false;
         }
+        sigInfo.selfParamType = symbol.type;
         table_.scope().declare("self", symbol);
     }
 
     for (const ast::FunctionParam &parameter : function.parameters) {
         TypePtr type = resolver.resolve(*parameter.type, selfType);
+        sigInfo.paramTypes.push_back(type);
         Symbol symbol;
         symbol.kind = SymbolKind::Local;
         symbol.name = parameter.binding.name;
@@ -83,6 +89,8 @@ void TypeChecker::checkFunctionBody(ast::FunctionItem &function,
         symbol.isMutable = parameter.binding.isMutable;
         table_.scope().declare(parameter.binding.name, symbol);
     }
+
+    info_.functionSigs[&function] = std::move(sigInfo);
 
     checkExpr(function.body, returnType);
 
@@ -117,6 +125,8 @@ TypePtr TypeChecker::checkExpr(ast::Expr &expr,
         }
     }
 
+    info_.rawExprTypes[&expr] = result;
+
     if (result != nullptr && expected && !sameType(result, *expected)) {
         if (Coercion::canCoerce(table_, result, *expected)) {
             result = *expected;
@@ -130,12 +140,12 @@ TypePtr TypeChecker::checkExpr(ast::Expr &expr,
 }
 
 void TypeChecker::recordType(const ast::Expr &expr, const TypePtr &type) {
-    exprTypes_[&expr] = type;
+    info_.exprTypes[&expr] = type;
 }
 
 TypePtr TypeChecker::typeOf(const ast::Expr &expr) const {
-    auto found = exprTypes_.find(&expr);
-    return found == exprTypes_.end() ? nullptr : found->second;
+    auto found = info_.exprTypes.find(&expr);
+    return found == info_.exprTypes.end() ? nullptr : found->second;
 }
 
 std::optional<TypeChecker::PlaceResult>
@@ -349,6 +359,7 @@ std::any TypeChecker::visitLetStmt(ast::LetStmt *node) {
         checkExpr(*node->initializer,
                   expected ? std::optional<TypePtr>(expected) : std::nullopt);
     TypePtr bindingType = expected != nullptr ? expected : initializer;
+    info_.letBindingTypes[node] = bindingType;
 
     Symbol symbol;
     symbol.kind = SymbolKind::Local;
@@ -400,6 +411,7 @@ std::any TypeChecker::visitPathInExpr(ast::PathInExpr *node) {
         return std::any(symbol->type);
     }
     if (symbol->kind == SymbolKind::Constant) {
+        info_.constPathSymbols[node] = symbol;
         return std::any(resolveConstantType(*symbol));
     }
     // 函数值（function item as value）是 undefined behavior，返回空类型。
@@ -419,6 +431,7 @@ std::any TypeChecker::visitCallExpr(ast::CallExpr *node) {
         if (!signature) {
             return std::any(TypePtr(nullptr));
         }
+        info_.resolvedCalls[node] = *signature;
         if (signature->receiver == ReceiverKind::Mutable) {
             PlaceAccess access = baseAccess(*fieldAccess->operand);
             TypePtr current = receiverType;
@@ -460,6 +473,7 @@ std::any TypeChecker::visitCallExpr(ast::CallExpr *node) {
     if (!signature) {
         return std::any(TypePtr(nullptr));
     }
+    info_.resolvedCalls[node] = *signature;
     if (node->arguments.size() != signature->params.size()) {
         diag_.error(node->span(), "argument count mismatch");
     } else {
@@ -608,6 +622,7 @@ std::any TypeChecker::visitArrayExpr(ast::ArrayExpr *node) {
         if (!length) {
             return std::any(TypePtr(nullptr));
         }
+        info_.arrayRepeatCounts[node] = *length;
         if (expected_ && isArray(*expected_) && *length != expectedLength) {
             diag_.error(node->span(), "array length mismatch");
         }
@@ -837,6 +852,7 @@ std::any TypeChecker::visitStructExpr(ast::StructExpr *node) {
         return std::any(TypePtr(nullptr));
     }
 
+    info_.structExprIds[node] = structId;
     const Symbol *structure = table_.lookupStruct(structId);
     std::set<std::string> initialized;
     for (const ast::StructExprField &field : node->fields) {

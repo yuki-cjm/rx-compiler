@@ -48,6 +48,13 @@ class IRBuilder {
     ConstantPtr intConst(unsigned bitWidth, std::uint64_t value) const;
     // null 指针常量（type 为 ptr）
     ConstantPtr nullPtr() const;
+    // undef 占位常量
+    ConstantPtr undefConst(TypePtr type) const;
+    // 数组 / 结构体常量
+    ConstantPtr arrayConst(TypePtr arrayType,
+                           std::vector<ConstantPtr> elements) const;
+    ConstantPtr structConst(TypePtr structType,
+                            std::vector<ConstantPtr> elements) const;
     // 字符串字面量：创建 [N x i8] 全局常量，返回其地址（ptr 常量）
     ConstantPtr getGlobalString(const std::string &text);
 
@@ -72,6 +79,9 @@ class IRBuilder {
     // ---- 内存 ----
     // 在栈上分配 type 大小的空间，返回 ptr
     Instruction *createAlloca(TypePtr type, std::string name = "");
+    // 在函数入口块头部插入 alloca（不改变当前插入点）
+    Instruction *createAllocaInEntry(Function *parent, TypePtr type,
+                                     std::string name = "");
     // 从 pointer 读出一个 type 值
     Instruction *createLoad(TypePtr type, Value *pointer, std::string name = "");
     // 把 value 写入 pointer 指向的内存
@@ -139,9 +149,16 @@ class IRBuilder {
     Module &module();
 
   private:
+    Instruction *emitBinary(Opcode opcode, Value *lhs, Value *rhs,
+                            std::string name);
+    Instruction *emitCast(Opcode opcode, Value *value, TypePtr dst,
+                          std::string name);
+
     Module &module_;
     BasicBlock *insertPoint_ = nullptr; // 当前插入基本块
     unsigned nameCounter_ = 0;          // 自动编号计数器
+    unsigned stringCounter_ = 0;        // 全局字符串常量编号计数器
+    std::vector<std::pair<std::string, ConstantPtr>> stringCache_;
 };
 
 } // namespace rx::ir

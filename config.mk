@@ -9,9 +9,7 @@ BUILD = cmake -S . -B build/parser && cmake --build build/parser --target rx-par
 SEMANTIC = ./build/parser/rx-parse --semantic {source}
 
 # Required for IR tests: write RV32 LLVM IR to {output} (.ll).
-IR = RUST_MIN_STACK=16777216 RX_SOURCE={source} $(REFERENCE_RUSTC) --crate-type=staticlib \
-    --emit=llvm-ir={output},link={output}.a -C opt-level=2 -C lto=fat \
-    crates/rx/src/entry.rs
+IR = ./build/parser/rx-parse --ir {source} -o {output}
 
 # Required for codegen/optimization tests: write RV32IM assembly to {output} (.s).
 CODEGEN = RUST_MIN_STACK=16777216 RX_SOURCE={source} $(REFERENCE_RUSTC) --crate-type=staticlib \

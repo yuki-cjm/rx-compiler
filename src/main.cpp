@@ -3,6 +3,7 @@
 #include "antlr4-runtime.h"
 #include "ast/ast_builder.hpp"
 #include "ast/ast_printer.hpp"
+#include "ir/ir_gen.hpp"
 #include "semantic/semantic.hpp"
 
 #include <fstream>
@@ -27,25 +28,35 @@ class ErrorCounter final : public antlr4::BaseErrorListener {
 int main(int argc, char **argv) {
     bool printAst = false;
     bool semantic = false;
+    bool emitIr = false;
     const char *sourcePath = nullptr;
+    const char *outputPath = nullptr;
+    const char *usage =
+        "usage: rx-parse [--ast] [--semantic] [--ir] [-o output.ll] [source.rx]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--ast") {
             printAst = true;
         } else if (argument == "--semantic") {
             semantic = true;
+        } else if (argument == "--ir") {
+            emitIr = true;
+        } else if (argument == "-o") {
+            if (i + 1 >= argc) {
+                std::cerr << "missing argument for -o\n" << usage;
+                return 2;
+            }
+            outputPath = argv[++i];
         } else if (argument == "--help") {
-            std::cout << "usage: rx-parse [--ast] [--semantic] [source.rx]\n";
+            std::cout << usage;
             return 0;
         } else if (!argument.empty() && argument.front() == '-') {
-            std::cerr << "unknown option: " << argument << '\n'
-                      << "usage: rx-parse [--ast] [--semantic] [source.rx]\n";
+            std::cerr << "unknown option: " << argument << '\n' << usage;
             return 2;
         } else if (sourcePath == nullptr) {
             sourcePath = argv[i];
         } else {
-            std::cerr << "only one source file may be specified\n"
-                      << "usage: rx-parse [--ast] [--semantic] [source.rx]\n";
+            std::cerr << "only one source file may be specified\n" << usage;
             return 2;
         }
     }
@@ -79,7 +90,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (semantic) {
+    if (semantic || emitIr) {
         try {
             rx::ast::Program program = rx::ast::AstBuilder().build(tree);
             rx::semantic::SemanticAnalyzer analyzer;
@@ -88,7 +99,28 @@ int main(int argc, char **argv) {
                  analyzer.diagnostics().messages()) {
                 std::cerr << "error: " << message << '\n';
             }
-            return ok ? 0 : 1;
+            if (!ok) {
+                return 1;
+            }
+            if (!emitIr) {
+                return 0;
+            }
+
+            rx::ir::IRGenerator generator(analyzer.table(), analyzer.info());
+            rx::ir::Module module = generator.generate(program);
+
+            if (outputPath != nullptr) {
+                std::ofstream out(outputPath, std::ios::binary);
+                if (!out) {
+                    std::cerr << "cannot open output file: " << outputPath
+                              << '\n';
+                    return 2;
+                }
+                module.print(out);
+            } else {
+                module.print(std::cout);
+            }
+            return 0;
         } catch (const std::runtime_error &error) {
             std::cerr << "AST lowering error: " << error.what() << '\n';
             return 1;

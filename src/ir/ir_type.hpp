@@ -45,6 +45,7 @@ struct Type {
     // ---- Struct ----
     std::string name;            // 具名结构体名（打印为 %struct.<name>）
     std::vector<TypePtr> fields; // 字段类型列表；空表示 opaque 前置声明
+    bool isOpaque = false;       // 是否为 opaque 前置声明
 
     // ---- Function ----
     TypePtr result;              // 返回类型

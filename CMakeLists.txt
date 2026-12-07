@@ -43,6 +43,11 @@ add_executable(rx-parse
     src/semantic/type/type.cpp
     src/semantic/type/type_compare.cpp
     src/semantic/type/type_print.cpp
+    src/ir/ir_type.cpp
+    src/ir/ir_value.cpp
+    src/ir/ir_builder.cpp
+    src/ir/ir_printer.cpp
+    src/ir/ir_gen.cpp
     generated/Lexer.cpp
     generated/Parser.cpp
     generated/ParserBaseListener.cpp

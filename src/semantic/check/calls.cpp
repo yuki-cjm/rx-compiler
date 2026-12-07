@@ -45,10 +45,14 @@ signatureOfFunction(SymbolTable &table, Diagnostic &diag,
 std::optional<CallSignature> builtinFunctionSignature(const std::string &name) {
     CallSignature signature;
     if (name == "get_i32") {
+        signature.kind = CallTargetKind::BuiltinGetI32;
         signature.result = Type::makeScalar(TypeKind::I32);
         return signature;
     }
     if (name == "print_i32" || name == "println_i32") {
+        signature.kind = (name == "print_i32")
+                             ? CallTargetKind::BuiltinPrintI32
+                             : CallTargetKind::BuiltinPrintlnI32;
         signature.params.push_back(Type::makeScalar(TypeKind::I32));
         signature.result = Type::makeUnit();
         return signature;
@@ -116,6 +120,30 @@ std::optional<CallSignature> resolveContainerCall(SymbolTable &table,
     CallSignature signature;
     signature.result = builtin->result;
     signature.receiver = builtin->receiver;
+    signature.containerElement = *element;
+    if (container == "Box") {
+        signature.selfType = Type::makeBox(*element);
+        if (method == "new") {
+            signature.kind = CallTargetKind::BoxNew;
+        } else if (method == "clone") {
+            signature.kind = CallTargetKind::BoxClone;
+        }
+    } else {
+        signature.selfType = Type::makeVec(*element);
+        if (method == "new") {
+            signature.kind = CallTargetKind::VecNew;
+        } else if (method == "len") {
+            signature.kind = CallTargetKind::VecLen;
+        } else if (method == "is_empty") {
+            signature.kind = CallTargetKind::VecIsEmpty;
+        } else if (method == "push") {
+            signature.kind = CallTargetKind::VecPush;
+        } else if (method == "remove") {
+            signature.kind = CallTargetKind::VecRemove;
+        } else if (method == "clone") {
+            signature.kind = CallTargetKind::VecClone;
+        }
+    }
     if (builtin->receiver == ReceiverKind::None) {
         signature.params = builtin->params;
     } else {
@@ -191,6 +219,10 @@ std::optional<CallSignature> resolveCallable(SymbolTable &table,
             if (!signature) {
                 return std::nullopt;
             }
+            signature->kind = CallTargetKind::UserFunction;
+            signature->targetFunction = associated->function;
+            signature->targetStructId = structId;
+            signature->selfType = targetSelf;
             if (associated->hasReceiver) {
                 signature->receiver =
                     receiverKindOf(*associated->function->selfParam);
@@ -221,8 +253,11 @@ std::optional<CallSignature> resolveCallable(SymbolTable &table,
             const Symbol *structure = table.lookupStruct(structId);
             if (hasDerive(structure, ast::DeriveTrait::Clone)) {
                 CallSignature signature;
+                signature.kind = CallTargetKind::DerivedStructClone;
+                signature.targetStructId = structId;
                 signature.receiver = ReceiverKind::Shared;
                 TypePtr base = Type::makeStruct(structId);
+                signature.selfType = base;
                 signature.params.push_back(
                     Type::makeReference(base, Mutability::Shared));
                 signature.result = base;
@@ -255,6 +290,10 @@ std::optional<CallSignature> resolveCallable(SymbolTable &table,
     if (!signature) {
         return std::nullopt;
     }
+    signature->kind = CallTargetKind::UserFunction;
+    signature->targetFunction = symbol->function;
+    signature->targetStructId = symbol->implTarget;
+    signature->selfType = targetSelf;
     return signature;
 }
 
@@ -287,7 +326,11 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                     TypePtr element = candidate->inner->inner;
                     if (methodName == "clone" && isClone(table, element)) {
                         CallSignature signature;
+                        signature.isMethodCall = true;
+                        signature.kind = CallTargetKind::BoxClone;
                         signature.receiver = ReceiverKind::Shared;
+                        signature.selfType = candidate->inner;
+                        signature.containerElement = element;
                         signature.result = Type::makeBox(element);
                         return signature;
                     }
@@ -295,37 +338,55 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                 if (isVec(candidate->inner)) {
                     TypePtr element = candidate->inner->inner;
                     CallSignature signature;
+                    signature.isMethodCall = true;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = candidate->inner;
+                    signature.containerElement = element;
                     if (methodName == "len") {
+                        signature.kind = CallTargetKind::VecLen;
                         signature.result = Type::makeScalar(TypeKind::Usize);
                         return signature;
                     }
                     if (methodName == "is_empty") {
+                        signature.kind = CallTargetKind::VecIsEmpty;
                         signature.result = Type::makeScalar(TypeKind::Bool);
                         return signature;
                     }
                     if (methodName == "clone" && isClone(table, element)) {
+                        signature.kind = CallTargetKind::VecClone;
                         signature.result = Type::makeVec(element);
                         return signature;
                     }
                 }
                 if (isArray(candidate->inner) && methodName == "len") {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::ArrayLen;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = candidate->inner;
+                    signature.containerElement = candidate->inner;
                     signature.result = Type::makeScalar(TypeKind::Usize);
                     return signature;
                 }
                 if (isArray(candidate->inner) && methodName == "clone" &&
                     isClone(table, candidate->inner->inner)) {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::ArrayClone;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = candidate->inner;
+                    signature.containerElement = candidate->inner;
                     signature.result = candidate->inner;
                     return signature;
                 }
                 if (methodName == "clone" &&
                     (isScalar(candidate->inner) || isBool(candidate->inner))) {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::ScalarOrRefClone;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = candidate->inner;
+                    signature.containerElement = candidate->inner;
                     signature.result = candidate->inner;
                     return signature;
                 }
@@ -333,7 +394,11 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                 if (methodName == "clone" && isReference(candidate->inner) &&
                     candidate->inner->mutability == Mutability::Shared) {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::ScalarOrRefClone;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = candidate->inner;
+                    signature.containerElement = candidate->inner;
                     signature.result = candidate->inner;
                     return signature;
                 }
@@ -344,16 +409,22 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                 TypePtr element = candidate->inner->inner;
                 if (methodName == "push") {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::VecPush;
                     signature.receiver = ReceiverKind::Mutable;
                     signature.selfType = Type::makeVec(element);
+                    signature.containerElement = element;
                     signature.params.push_back(element);
                     signature.result = Type::makeUnit();
                     return signature;
                 }
                 if (methodName == "remove") {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::VecRemove;
                     signature.receiver = ReceiverKind::Mutable;
                     signature.selfType = Type::makeVec(element);
+                    signature.containerElement = element;
                     signature.params.push_back(
                         Type::makeScalar(TypeKind::Usize));
                     signature.result = element;
@@ -392,6 +463,10 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                         table, diag, *methodSymbol->function,
                         Type::makeStruct(structId));
                     if (signature) {
+                        signature->isMethodCall = true;
+                        signature->kind = CallTargetKind::UserFunction;
+                        signature->targetFunction = methodSymbol->function;
+                        signature->targetStructId = structId;
                         signature->receiver = kind;
                         signature->selfType = Type::makeStruct(structId);
                         return signature;
@@ -405,7 +480,11 @@ std::optional<CallSignature> resolveMethod(SymbolTable &table, Diagnostic &diag,
                 const Symbol *structSymbol = table.lookupStruct(structId);
                 if (hasDerive(structSymbol, ast::DeriveTrait::Clone)) {
                     CallSignature signature;
+                    signature.isMethodCall = true;
+                    signature.kind = CallTargetKind::DerivedStructClone;
+                    signature.targetStructId = structId;
                     signature.receiver = ReceiverKind::Shared;
+                    signature.selfType = Type::makeStruct(structId);
                     signature.result = Type::makeStruct(structId);
                     return signature;
                 }

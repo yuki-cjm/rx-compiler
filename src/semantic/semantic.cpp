@@ -134,6 +134,7 @@ bool SemanticAnalyzer::check(const ast::Program &program) {
 
     TypeChecker typechecker(table_, diag_);
     typechecker.check(program);
+    info_ = typechecker.takeInfo();
 
     MainChecker(table_, diag_).check();
     LayoutChecker(table_, diag_).check(program);
@@ -142,5 +143,8 @@ bool SemanticAnalyzer::check(const ast::Program &program) {
 }
 
 const Diagnostic &SemanticAnalyzer::diagnostics() const { return diag_; }
+SymbolTable &SemanticAnalyzer::table() { return table_; }
+const SymbolTable &SemanticAnalyzer::table() const { return table_; }
+const SemanticInfo &SemanticAnalyzer::info() const { return info_; }
 
 } // namespace rx::semantic

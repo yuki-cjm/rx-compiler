@@ -164,6 +164,9 @@ class BasicBlock final : public Value {
 
     // 追加一条指令（转移所有权）；返回裸指针便于继续使用
     Instruction *append(std::unique_ptr<Instruction> inst);
+
+    // 在基本块前部（所有现有 alloca 之后、首条非 alloca 指令之前）插入 alloca 指令
+    Instruction *prependAlloca(std::unique_ptr<Instruction> inst);
 };
 
 // ===========================================================================
@@ -207,7 +210,7 @@ class Module {
   public:
     // 目标三元组与数据布局（打印在文件头部）
     std::string targetTriple = "riscv32-unknown-none-elf";
-    std::string dataLayout;
+    std::string dataLayout = "e-m:e-p:32:32-i64:64-n32-S128";
 
     // 全局变量列表
     std::vector<std::unique_ptr<GlobalVariable>> globals;
@@ -215,12 +218,18 @@ class Module {
     // 函数列表（含 declare 的外部函数）
     std::vector<std::unique_ptr<Function>> functions;
 
+    // 常量对象池：确保通过原始 Value* 引用的常量在 Module 生命周期内有效
+    std::vector<ConstantPtr> constants;
+
     // 按名字查找函数（找不到返回 nullptr）
     Function *getFunction(const std::string &name) const;
 
     // 新建并注册全局变量 / 函数（转移所有权）；返回裸指针便于继续使用
     GlobalVariable *addGlobal(std::unique_ptr<GlobalVariable> global);
     Function *addFunction(std::unique_ptr<Function> function);
+
+    // 持有常量所有权，防止 Value* 操作数悬空
+    ConstantPtr ownConstant(ConstantPtr constant);
 
     // 打印整个模块为 .ll 文本（委托给 IRPrinter，见 ir_printer.hpp）
     void print(std::ostream &out) const;

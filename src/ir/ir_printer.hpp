@@ -5,6 +5,7 @@
 
 #include <iosfwd>
 #include <string>
+#include <unordered_map>
 
 namespace rx::ir {
 
@@ -34,7 +35,13 @@ class IRPrinter {
     // 打印一个值引用：常量 -> 字面量，基本块/局部值 -> %name，函数/全局 -> @name
     std::string printValue(const Value &value);
 
+    std::string formatType(const TypePtr &type) const;
+    std::string formatConstant(const Constant &constant) const;
+    std::string localNameOf(const Value &value) const;
+    void assignUnnamedSlots(const Function &function);
+
     std::ostream &out_;
+    std::unordered_map<const Value *, std::string> slotNames_;
 };
 
 } // namespace rx::ir

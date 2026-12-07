@@ -1,15 +1,45 @@
 #pragma once
 
 #include "../../ast/ast_visitor.hpp"
-#include "../symbol/symbol_table.hpp"
 #include "../diag/diagnostic.hpp"
+#include "../symbol/symbol_table.hpp"
 #include "../type/type.hpp"
+#include "calls.hpp"
 
 #include <any>
+#include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace rx::semantic {
+
+struct FunctionSigInfo {
+    TypePtr selfType;
+    std::optional<TypePtr> selfParamType;
+    std::vector<TypePtr> paramTypes;
+    TypePtr returnType;
+};
+
+struct SemanticInfo {
+    std::unordered_map<const ast::Expr *, TypePtr> exprTypes;
+    std::unordered_map<const ast::Expr *, TypePtr> rawExprTypes;
+    std::unordered_map<const ast::LetStmt *, TypePtr> letBindingTypes;
+    std::unordered_map<const ast::CallExpr *, CallSignature> resolvedCalls;
+    std::unordered_map<const ast::StructExpr *, StructId> structExprIds;
+    std::unordered_map<const ast::PathInExpr *, const Symbol *> constPathSymbols;
+    std::unordered_map<const ast::ArrayExpr *, std::uint64_t> arrayRepeatCounts;
+    std::unordered_map<const ast::FunctionItem *, FunctionSigInfo> functionSigs;
+
+    TypePtr exprType(const ast::Expr *expr) const {
+        auto it = exprTypes.find(expr);
+        return it == exprTypes.end() ? nullptr : it->second;
+    }
+    TypePtr rawExprType(const ast::Expr *expr) const {
+        auto it = rawExprTypes.find(expr);
+        return it == rawExprTypes.end() ? exprType(expr) : it->second;
+    }
+};
 
 // Pass 2：类型检查主 visitor。
 // 具体规则分散在 check/ 下的子模块（infer / coercion / operators / calls /
@@ -19,6 +49,8 @@ class TypeChecker : public ast::ASTVisitor {
     TypeChecker(SymbolTable &table, Diagnostic &diag);
 
     bool check(const ast::Program &program);
+
+    SemanticInfo takeInfo() { return std::move(info_); }
 
     // ---- ast::ASTVisitor 实现 ----
     std::any visitCrate(ast::Crate *node) override;
@@ -104,7 +136,7 @@ class TypeChecker : public ast::ASTVisitor {
 
     std::optional<TypePtr> expected_;
 
-    std::unordered_map<const ast::Expr *, TypePtr> exprTypes_;
+    SemanticInfo info_;
 };
 
 } // namespace rx::semantic
