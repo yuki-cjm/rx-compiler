@@ -1162,9 +1162,6 @@ Module IRGenerator::generate(const ast::Program &program) {
     return std::move(module_);
 }
 
-// ===========================================================================
-// 作用域与辅助
-// ===========================================================================
 
 void IRGenerator::pushScope() { scopes_.emplace_back(); }
 void IRGenerator::popScope() { scopes_.pop_back(); }
