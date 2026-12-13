@@ -48,6 +48,10 @@ add_executable(rx-parse
     src/ir/ir_builder.cpp
     src/ir/ir_printer.cpp
     src/ir/ir_gen.cpp
+    src/backend/ir_layout.cpp
+    src/backend/stack_frame.cpp
+    src/backend/asm_emitter.cpp
+    src/backend/codegen.cpp
     generated/Lexer.cpp
     generated/Parser.cpp
     generated/ParserBaseListener.cpp

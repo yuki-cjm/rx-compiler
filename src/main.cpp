@@ -3,6 +3,7 @@
 #include "antlr4-runtime.h"
 #include "ast/ast_builder.hpp"
 #include "ast/ast_printer.hpp"
+#include "backend/codegen.hpp"
 #include "ir/ir_gen.hpp"
 #include "semantic/semantic.hpp"
 
@@ -29,10 +30,11 @@ int main(int argc, char **argv) {
     bool printAst = false;
     bool semantic = false;
     bool emitIr = false;
+    bool emitCodegen = false;
     const char *sourcePath = nullptr;
     const char *outputPath = nullptr;
     const char *usage =
-        "usage: rx-parse [--ast] [--semantic] [--ir] [-o output.ll] [source.rx]\n";
+        "usage: rx-parse [--ast] [--semantic] [--ir] [--codegen] [-o output] [source.rx]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--ast") {
@@ -41,6 +43,8 @@ int main(int argc, char **argv) {
             semantic = true;
         } else if (argument == "--ir") {
             emitIr = true;
+        } else if (argument == "--codegen") {
+            emitCodegen = true;
         } else if (argument == "-o") {
             if (i + 1 >= argc) {
                 std::cerr << "missing argument for -o\n" << usage;
@@ -90,7 +94,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (semantic || emitIr) {
+    if (semantic || emitIr || emitCodegen) {
         try {
             rx::ast::Program program = rx::ast::AstBuilder().build(tree);
             rx::semantic::SemanticAnalyzer analyzer;
@@ -102,12 +106,21 @@ int main(int argc, char **argv) {
             if (!ok) {
                 return 1;
             }
-            if (!emitIr) {
+            if (!emitIr && !emitCodegen) {
                 return 0;
             }
 
             rx::ir::IRGenerator generator(analyzer.table(), analyzer.info());
             rx::ir::Module module = generator.generate(program);
+
+            auto writeOutput = [&](std::ostream &out) {
+                if (emitCodegen) {
+                    rx::backend::RV32Codegen codegen;
+                    codegen.emitModule(module, out);
+                } else {
+                    module.print(out);
+                }
+            };
 
             if (outputPath != nullptr) {
                 std::ofstream out(outputPath, std::ios::binary);
@@ -116,13 +129,13 @@ int main(int argc, char **argv) {
                               << '\n';
                     return 2;
                 }
-                module.print(out);
+                writeOutput(out);
             } else {
-                module.print(std::cout);
+                writeOutput(std::cout);
             }
             return 0;
         } catch (const std::runtime_error &error) {
-            std::cerr << "AST lowering error: " << error.what() << '\n';
+            std::cerr << "compilation error: " << error.what() << '\n';
             return 1;
         }
     }
