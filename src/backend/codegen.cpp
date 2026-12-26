@@ -222,7 +222,9 @@ void RV32Codegen::emitFunction(const ir::Function &function, unsigned fnIndex,
                                AsmEmitter &emitter) {
     currentFnIndex_ = fnIndex;
     skipLabelCounter_ = 0;
-    frame_ = StackFrame(function, layout_);
+    currentBlock_ = nullptr;
+    phiPlan_ = PhiPlan(function, fnIndex);
+    frame_ = StackFrame(function, layout_, phiPlan_.maxEdgeCopies());
     blockLabels_.clear();
     epilogueLabel_ = ".L_epilogue_" + std::to_string(fnIndex);
 
@@ -243,6 +245,7 @@ void RV32Codegen::emitFunction(const ir::Function &function, unsigned fnIndex,
         emitBasicBlock(*block, emitter);
     }
 
+    emitPhiTrampolines(emitter);
     emitEpilogue(emitter);
 }
 
@@ -276,6 +279,7 @@ void RV32Codegen::emitEpilogue(AsmEmitter &emitter) {
 
 void RV32Codegen::emitBasicBlock(const ir::BasicBlock &block,
                                  AsmEmitter &emitter) {
+    currentBlock_ = &block;
     emitter.emitLabel(blockLabels_.at(&block));
     for (const auto &inst : block.instructions) {
         emitInstruction(*inst, emitter);
@@ -324,14 +328,26 @@ void RV32Codegen::emitInstruction(const ir::Instruction &inst,
             emitGepInst(inst, emitter);
             return;
         case ir::Opcode::Br:
+            if (const auto *copies =
+                    phiPlan_.edgeCopies(currentBlock_, inst.trueTarget)) {
+                emitPhiCopies(*copies, emitter);
+            }
             emitter.emitJump(blockLabels_.at(inst.trueTarget));
             return;
-        case ir::Opcode::CondBr:
+        case ir::Opcode::CondBr: {
             loadValue(inst.operands[0], "t0", emitter);
-            emitter.emitLongCondBranch("t0", blockLabels_.at(inst.trueTarget),
-                                       blockLabels_.at(inst.falseTarget),
+            const std::string *trueTramp =
+                phiPlan_.trampolineLabel(currentBlock_, inst.trueTarget);
+            const std::string *falseTramp =
+                phiPlan_.trampolineLabel(currentBlock_, inst.falseTarget);
+            const std::string &trueLabel =
+                trueTramp ? *trueTramp : blockLabels_.at(inst.trueTarget);
+            const std::string &falseLabel =
+                falseTramp ? *falseTramp : blockLabels_.at(inst.falseTarget);
+            emitter.emitLongCondBranch("t0", trueLabel, falseLabel,
                                        nextSkipLabel());
             return;
+        }
         case ir::Opcode::Ret:
             if (!inst.operands.empty()) {
                 loadValue(inst.operands[0], "a0", emitter);
@@ -345,8 +361,36 @@ void RV32Codegen::emitInstruction(const ir::Instruction &inst,
             emitCallInst(inst, emitter);
             return;
         case ir::Opcode::Phi:
-            throw std::runtime_error(
-                "Phi lowering is not yet implemented (planned for Milestone 4)");
+            return;
+    }
+}
+
+void RV32Codegen::emitPhiCopies(const std::vector<PhiCopy> &copies,
+                                AsmEmitter &emitter) {
+    if (copies.empty()) {
+        return;
+    }
+    if (copies.size() == 1) {
+        loadValue(copies[0].incoming, "t0", emitter);
+        storeResult(copies[0].phi, "t0", emitter);
+        return;
+    }
+    // Two-phase copy via temp slots to preserve parallel phi semantics.
+    for (std::size_t i = 0; i < copies.size(); ++i) {
+        loadValue(copies[i].incoming, "t0", emitter);
+        emitter.emitStore("t0", "s0", frame_.phiTempOffset(i), 4);
+    }
+    for (std::size_t i = 0; i < copies.size(); ++i) {
+        emitter.emitLoad("t0", "s0", frame_.phiTempOffset(i), 4);
+        storeResult(copies[i].phi, "t0", emitter);
+    }
+}
+
+void RV32Codegen::emitPhiTrampolines(AsmEmitter &emitter) {
+    for (const PhiTrampoline &tramp : phiPlan_.trampolines()) {
+        emitter.emitLabel(tramp.label);
+        emitPhiCopies(tramp.copies, emitter);
+        emitter.emitJump(blockLabels_.at(tramp.target));
     }
 }
 

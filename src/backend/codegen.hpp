@@ -3,6 +3,7 @@
 #include "../ir/ir_value.hpp"
 #include "asm_emitter.hpp"
 #include "ir_layout.hpp"
+#include "phi_elim.hpp"
 #include "stack_frame.hpp"
 
 #include <cstdint>
@@ -30,6 +31,8 @@ class RV32Codegen {
 
     void emitBasicBlock(const ir::BasicBlock &block, AsmEmitter &emitter);
     void emitInstruction(const ir::Instruction &inst, AsmEmitter &emitter);
+    void emitPhiCopies(const std::vector<PhiCopy> &copies, AsmEmitter &emitter);
+    void emitPhiTrampolines(AsmEmitter &emitter);
 
     void emitLoadInst(const ir::Instruction &inst, AsmEmitter &emitter);
     void emitStoreInst(const ir::Instruction &inst, AsmEmitter &emitter);
@@ -50,7 +53,9 @@ class RV32Codegen {
     std::string nextSkipLabel();
 
     IRLayout layout_;
+    PhiPlan phiPlan_;
     StackFrame frame_;
+    const ir::BasicBlock *currentBlock_ = nullptr;
     std::unordered_map<const ir::BasicBlock *, std::string> blockLabels_;
     std::string epilogueLabel_;
     unsigned currentFnIndex_ = 0;
