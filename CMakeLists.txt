@@ -50,6 +50,7 @@ add_executable(rx-parse
     src/ir/ir_gen.cpp
     src/backend/ir_layout.cpp
     src/backend/stack_frame.cpp
+    src/backend/phi_elim.cpp
     src/backend/asm_emitter.cpp
     src/backend/codegen.cpp
     generated/Lexer.cpp

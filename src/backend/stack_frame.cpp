@@ -5,20 +5,17 @@
 
 namespace rx::backend {
 
-StackFrame::StackFrame(const ir::Function &function, const IRLayout &layout) {
-    // 预留 saved ra (-4) 和 saved s0 (-8)
+StackFrame::StackFrame(const ir::Function &function, const IRLayout &layout,
+                       std::uint32_t phiTempCount) {
     std::uint32_t usedBytes = 8;
     std::uint32_t maxOutgoingStackArgs = 0;
 
-    // 为函数内所有 alloca 分配局部存储槽，同时统计最大栈传参个数
     for (const auto &block : function.blocks) {
         for (const auto &inst : block->instructions) {
             if (inst->opcode == ir::Opcode::Alloca) {
                 TypeLayout tl = layout.layoutOf(inst->sourceType);
                 std::uint32_t size = std::max<std::uint32_t>(1, tl.size);
                 std::uint32_t align = std::max<std::uint32_t>(1, tl.align);
-                // s0 是 16 字节对齐的；只要向下分配后的 usedBytes 对齐到 align，
-                // s0 - usedBytes 即满足 align 对齐要求。
                 usedBytes = IRLayout::alignUp(usedBytes + size, align);
                 allocaOffsets_[inst.get()] = -static_cast<std::int32_t>(usedBytes);
             } else if (inst->opcode == ir::Opcode::Call) {
@@ -32,7 +29,6 @@ StackFrame::StackFrame(const ir::Function &function, const IRLayout &layout) {
         }
     }
 
-    // 形参位置：前 8 个（a0..a7）落入栈帧槽位，第 9+ 个直接从 caller 栈帧读取
     for (const auto &arg : function.arguments) {
         if (arg->index < 8) {
             usedBytes = IRLayout::alignUp(usedBytes, 4) + 4;
@@ -44,7 +40,6 @@ StackFrame::StackFrame(const ir::Function &function, const IRLayout &layout) {
         }
     }
 
-    // 所有产生标量结果的非 alloca 指令分配 4 字节 SSA 溢出槽
     for (const auto &block : function.blocks) {
         for (const auto &inst : block->instructions) {
             if (inst->opcode == ir::Opcode::Alloca) {
@@ -55,6 +50,12 @@ StackFrame::StackFrame(const ir::Function &function, const IRLayout &layout) {
                 valueOffsets_[inst.get()] = -static_cast<std::int32_t>(usedBytes);
             }
         }
+    }
+
+    phiTempOffsets_.reserve(phiTempCount);
+    for (std::uint32_t i = 0; i < phiTempCount; ++i) {
+        usedBytes = IRLayout::alignUp(usedBytes, 4) + 4;
+        phiTempOffsets_.push_back(-static_cast<std::int32_t>(usedBytes));
     }
 
     std::uint32_t outgoingBytes = maxOutgoingStackArgs * 4;
@@ -83,6 +84,13 @@ std::int32_t StackFrame::valueOffset(const ir::Value *value) const {
         throw std::runtime_error("missing value slot in StackFrame");
     }
     return it->second;
+}
+
+std::int32_t StackFrame::phiTempOffset(std::size_t index) const {
+    if (index >= phiTempOffsets_.size()) {
+        throw std::runtime_error("phi temp slot index out of range");
+    }
+    return phiTempOffsets_[index];
 }
 
 } // namespace rx::backend
