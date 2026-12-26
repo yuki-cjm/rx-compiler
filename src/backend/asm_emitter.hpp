@@ -13,7 +13,6 @@ class AsmEmitter {
 
     static bool fitsImm12(std::int32_t value);
 
-    // ---- 段、符号与数据伪指令 ----
     void emitTextSection();
     void emitRodataSection();
     void emitDataSection();
@@ -30,20 +29,18 @@ class AsmEmitter {
     void emitWordSymbol(const std::string &symbol);
     void emitZero(std::uint32_t count);
 
-    // ---- 安全指令发射（自动处理超出 12 位立即数范围的情况）----
+    // t6 is reserved internally for out-of-range immediates and offsets.
     void emitLi(const std::string &rd, std::int32_t imm);
     void emitLa(const std::string &rd, const std::string &symbol);
     void emitMv(const std::string &rd, const std::string &rs);
     void emitAddi(const std::string &rd, const std::string &rs,
                   std::int32_t imm);
 
-    // bytes 为 1 / 2 / 4；偏移超出 [-2048, 2047] 时自动借用 t6 计算有效地址
     void emitLoad(const std::string &rd, const std::string &base,
                   std::int32_t offset, unsigned bytes, bool isSigned = false);
     void emitStore(const std::string &rs, const std::string &base,
                    std::int32_t offset, unsigned bytes);
 
-    // ---- 标准 RV32IM 指令 ----
     void emitRType(const std::string &op, const std::string &rd,
                    const std::string &rs1, const std::string &rs2);
     void emitIType(const std::string &op, const std::string &rd,
@@ -51,7 +48,6 @@ class AsmEmitter {
     void emitUnaryPseudo(const std::string &op, const std::string &rd,
                          const std::string &rs);
 
-    // ---- 控制流 ----
     void emitJump(const std::string &targetLabel);
     void emitLongCondBranch(const std::string &condReg,
                             const std::string &trueLabel,

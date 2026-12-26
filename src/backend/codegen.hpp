@@ -21,7 +21,7 @@ class RV32Codegen {
     static unsigned alignToPowerOfTwo(std::uint32_t align);
     static std::uint32_t maskToBitWidth(std::uint64_t value, unsigned bitWidth);
 
-    void emitGlobals(const ir::Module &module, AsmEmitter &emitter);
+    bool emitGlobals(const ir::Module &module, AsmEmitter &emitter);
     void emitConstantData(const ir::Constant &constant, AsmEmitter &emitter);
 
     void emitFunction(const ir::Function &function, unsigned fnIndex,

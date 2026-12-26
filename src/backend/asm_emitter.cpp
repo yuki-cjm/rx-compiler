@@ -177,7 +177,6 @@ void AsmEmitter::emitLongCondBranch(const std::string &condReg,
                                     const std::string &trueLabel,
                                     const std::string &falseLabel,
                                     const std::string &skipLabel) {
-    // 使用短距离反向跳转跨越无条件 j，避免条件分支目标超出 ±4KB 范围
     out_ << "  beqz " << condReg << ", " << skipLabel << '\n';
     out_ << "  j " << trueLabel << '\n';
     out_ << skipLabel << ":\n";

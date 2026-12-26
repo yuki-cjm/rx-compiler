@@ -92,7 +92,7 @@ std::uint32_t RV32Codegen::maskToBitWidth(std::uint64_t value,
 void RV32Codegen::emitModule(const ir::Module &module, std::ostream &out) {
     AsmEmitter emitter(out);
 
-    emitGlobals(module, emitter);
+    bool emittedGlobals = emitGlobals(module, emitter);
 
     bool emittedTextHeader = false;
     unsigned fnIndex = 0;
@@ -101,7 +101,7 @@ void RV32Codegen::emitModule(const ir::Module &module, std::ostream &out) {
             continue;
         }
         if (!emittedTextHeader) {
-            if (!module.globals.empty()) {
+            if (emittedGlobals) {
                 emitter.emitBlankLine();
             }
             emitter.emitTextSection();
@@ -113,7 +113,7 @@ void RV32Codegen::emitModule(const ir::Module &module, std::ostream &out) {
     }
 }
 
-void RV32Codegen::emitGlobals(const ir::Module &module, AsmEmitter &emitter) {
+bool RV32Codegen::emitGlobals(const ir::Module &module, AsmEmitter &emitter) {
     std::vector<const ir::GlobalVariable *> rodataGlobals;
     std::vector<const ir::GlobalVariable *> dataGlobals;
 
@@ -154,6 +154,8 @@ void RV32Codegen::emitGlobals(const ir::Module &module, AsmEmitter &emitter) {
             emitConstantData(*g->initializer, emitter);
         }
     }
+
+    return !rodataGlobals.empty() || !dataGlobals.empty();
 }
 
 void RV32Codegen::emitConstantData(const ir::Constant &constant,
@@ -253,13 +255,11 @@ void RV32Codegen::emitPrologue(const ir::Function &function,
                                AsmEmitter &emitter) {
     const std::int32_t frameSize = static_cast<std::int32_t>(frame_.frameSize());
 
-    // 先压低 sp 分配整块栈帧，再把 ra / s0 保存在帧顶，确保不越界访存
     emitter.emitAddi("sp", "sp", -frameSize);
     emitter.emitStore("ra", "sp", frameSize + frame_.raOffset(), 4);
     emitter.emitStore("s0", "sp", frameSize + frame_.s0Offset(), 4);
     emitter.emitAddi("s0", "sp", frameSize);
 
-    // 将前 8 个寄存器形参落入栈槽（第 9+ 个直接通过 [s0 + (i-8)*4] 访问）
     const std::size_t regArgCount =
         std::min<std::size_t>(function.arguments.size(), 8);
     for (std::size_t i = 0; i < regArgCount; ++i) {
@@ -290,7 +290,6 @@ void RV32Codegen::emitInstruction(const ir::Instruction &inst,
                                   AsmEmitter &emitter) {
     switch (inst.opcode) {
         case ir::Opcode::Alloca:
-            // 栈槽已在 StackFrame 中静态分配，引用该指令时直接计算 s0 + offset
             return;
         case ir::Opcode::Load:
             emitLoadInst(inst, emitter);
@@ -328,6 +327,9 @@ void RV32Codegen::emitInstruction(const ir::Instruction &inst,
             emitGepInst(inst, emitter);
             return;
         case ir::Opcode::Br:
+            if (!inst.trueTarget) {
+                throw std::runtime_error("Br instruction missing target block");
+            }
             if (const auto *copies =
                     phiPlan_.edgeCopies(currentBlock_, inst.trueTarget)) {
                 emitPhiCopies(*copies, emitter);
@@ -335,6 +337,10 @@ void RV32Codegen::emitInstruction(const ir::Instruction &inst,
             emitter.emitJump(blockLabels_.at(inst.trueTarget));
             return;
         case ir::Opcode::CondBr: {
+            if (!inst.trueTarget || !inst.falseTarget) {
+                throw std::runtime_error(
+                    "CondBr instruction missing target block");
+            }
             loadValue(inst.operands[0], "t0", emitter);
             const std::string *trueTramp =
                 phiPlan_.trampolineLabel(currentBlock_, inst.trueTarget);
@@ -371,16 +377,24 @@ void RV32Codegen::emitPhiCopies(const std::vector<PhiCopy> &copies,
         return;
     }
     if (copies.size() == 1) {
-        loadValue(copies[0].incoming, "t0", emitter);
-        storeResult(copies[0].phi, "t0", emitter);
+        if (frame_.hasValueSlot(copies[0].phi)) {
+            loadValue(copies[0].incoming, "t0", emitter);
+            storeResult(copies[0].phi, "t0", emitter);
+        }
         return;
     }
     // Two-phase copy via temp slots to preserve parallel phi semantics.
     for (std::size_t i = 0; i < copies.size(); ++i) {
+        if (!frame_.hasValueSlot(copies[i].phi)) {
+            continue;
+        }
         loadValue(copies[i].incoming, "t0", emitter);
         emitter.emitStore("t0", "s0", frame_.phiTempOffset(i), 4);
     }
     for (std::size_t i = 0; i < copies.size(); ++i) {
+        if (!frame_.hasValueSlot(copies[i].phi)) {
+            continue;
+        }
         emitter.emitLoad("t0", "s0", frame_.phiTempOffset(i), 4);
         storeResult(copies[i].phi, "t0", emitter);
     }
@@ -590,14 +604,15 @@ void RV32Codegen::emitGepInst(const ir::Instruction &inst,
 
 void RV32Codegen::emitCallInst(const ir::Instruction &inst,
                                AsmEmitter &emitter) {
-    // 1. 先把第 9+ 个参数放入当前栈顶的 outgoing 参数区（避免覆盖 a0..a7）
+    if (!inst.callee) {
+        throw std::runtime_error("Call instruction missing callee");
+    }
     for (std::size_t i = 8; i < inst.operands.size(); ++i) {
         loadValue(inst.operands[i], "t0", emitter);
         std::int32_t stackOff = static_cast<std::int32_t>((i - 8) * 4);
         emitter.emitStore("t0", "sp", stackOff, 4);
     }
 
-    // 2. 加载前 8 个参数到 a0..a7
     const std::size_t regArgCount =
         std::min<std::size_t>(inst.operands.size(), 8);
     for (std::size_t i = 0; i < regArgCount; ++i) {
